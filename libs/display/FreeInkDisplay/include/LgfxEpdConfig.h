@@ -11,6 +11,14 @@ struct LgfxEpdPowerHooks {
   bool (*prepare)();
   bool (*powerOn)();
   void (*powerOff)();
+  // Optional, for boards whose rails take long to come up. With all three set,
+  // the end of a refresh only calls idle() (outputs disabled, rails still up) and
+  // powerOff() follows holdMs later unless another refresh starts first, which
+  // then calls resume() instead of the full powerOn(). idle() must leave the
+  // panel undriven: it stays that way for the whole hold.
+  void (*idle)() = nullptr;
+  bool (*resume)() = nullptr;
+  uint16_t holdMs = 0;
 };
 
 // LovyanGFX parallel-EPD wiring. Geometry is not here; it comes from the active

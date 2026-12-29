@@ -38,12 +38,17 @@ class LgfxEpdDriver : public PanelDriver {
   void begin(EpdBus& bus) override;
   void deepSleep(EpdBus& bus) override;
   void display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
+  // Panel_EPD refreshes from its own task and its own copy of the frame, so the
+  // caller can render the next planes while the waveform runs.
+  bool supportsAsyncDisplay() const override { return true; }
+  bool displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) override;
+  void displayFinish(EpdBus& bus, const uint8_t* fb) override;
 
   // 16-gray path: the facade streams LSB/MSB 1-bpp planes (whole or in strips);
   // displayGray combines them with the B/W base into the panel's 8-bit gray canvas.
   GrayscaleCapabilities grayscaleCapabilities(GrayscaleMode mode = GrayscaleMode::Overlay) const override {
     if (mode != GrayscaleMode::Overlay) return {};
-    return {GrayscaleEncoding::OverlayMasks, GrayscaleBase::Separate, true, false, false};
+    return {GrayscaleEncoding::OverlayMasks, GrayscaleBase::Separate, true, true, true};
   }
   void copyGrayscaleLsb(EpdBus& bus, const uint8_t* lsb) override;
   void copyGrayscaleMsb(EpdBus& bus, const uint8_t* msb) override;
@@ -54,6 +59,7 @@ class LgfxEpdDriver : public PanelDriver {
 
  private:
   const LgfxEpdConfig& _cfg;
+  bool _turnOffAtFinish = false;
 };
 
 PanelDriver& lgfxEpdDriver();

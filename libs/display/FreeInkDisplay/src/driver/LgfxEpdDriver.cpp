@@ -7,6 +7,9 @@
 #if FREEINK_DRIVER_LGFX_EPD
 #include <M5GFX.h>  // pulls LovyanGFX; added to lib_deps only on the LilyGo env
 #include <esp_heap_caps.h>
+#include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <lgfx/v1/platforms/esp32/Bus_EPD.h>
 #include <lgfx/v1/platforms/esp32/Panel_EPD.hpp>
 #endif
@@ -35,6 +38,7 @@ class FreeInkBusEPD : public lgfx::Bus_EPD {
   }
 
   bool powerControl(const bool powerOn) override {
+    if (holdsRails()) return heldPowerControl(powerOn);
     if (_pwr_on == powerOn) return true;
     const bool hooked = g_hooks && (powerOn ? g_hooks->powerOn != nullptr : g_hooks->powerOff != nullptr);
     if (!hooked) return lgfx::Bus_EPD::powerControl(powerOn);
@@ -48,6 +52,72 @@ class FreeInkBusEPD : public lgfx::Bus_EPD {
     _pwr_on = false;
     return true;
   }
+
+  // Ends a hold at once. Call with the panel task idle, before sleep.
+  void railsOffNow() {
+    if (!_mutex) return;
+    esp_timer_stop(_offTimer);
+    xSemaphoreTake(_mutex, portMAX_DELAY);
+    powerDownLocked();
+    xSemaphoreGive(_mutex);
+  }
+
+ private:
+  bool holdsRails() {
+    if (!g_hooks || !g_hooks->powerOn || !g_hooks->powerOff || !g_hooks->idle || !g_hooks->resume || !g_hooks->holdMs) {
+      return false;
+    }
+    if (_mutex) return true;
+    // First call comes from init(), before the panel task exists.
+    esp_timer_create_args_t args = {};
+    args.callback = [](void* self) { static_cast<FreeInkBusEPD*>(self)->holdExpired(); };
+    args.arg = this;
+    args.name = "epd_rails";
+    if (esp_timer_create(&args, &_offTimer) != ESP_OK) return false;
+    _mutex = xSemaphoreCreateMutex();
+    return _mutex != nullptr;
+  }
+
+  // The panel task calls this with true before EVERY frame of a waveform and
+  // with false once after the last, so the true path has to stay cheap.
+  bool heldPowerControl(const bool powerOn) {
+    xSemaphoreTake(_mutex, portMAX_DELAY);
+    bool ok = true;
+    if (powerOn && !_driving) {
+      wait();
+      if (_pwr_on && !g_hooks->resume()) powerDownLocked();
+      if (!_pwr_on) _pwr_on = g_hooks->powerOn();
+      ok = _driving = _pwr_on;
+    } else if (!powerOn && _driving) {
+      wait();
+      g_hooks->idle();
+      _driving = false;
+      _idleSinceUs = esp_timer_get_time();
+      esp_timer_stop(_offTimer);
+      if (esp_timer_start_once(_offTimer, g_hooks->holdMs * 1000ULL) != ESP_OK) powerDownLocked();
+    }
+    xSemaphoreGive(_mutex);
+    return ok;
+  }
+
+  void holdExpired() {
+    xSemaphoreTake(_mutex, portMAX_DELAY);
+    // A refresh may have started, or started and ended, while this callback was
+    // waiting; the second case armed a new timer that owns the power-down.
+    if (!_driving && esp_timer_get_time() - _idleSinceUs >= g_hooks->holdMs * 1000LL) powerDownLocked();
+    xSemaphoreGive(_mutex);
+  }
+
+  void powerDownLocked() {
+    if (_pwr_on) g_hooks->powerOff();
+    _pwr_on = false;
+    _driving = false;
+  }
+
+  SemaphoreHandle_t _mutex = nullptr;
+  esp_timer_handle_t _offTimer = nullptr;
+  int64_t _idleSinceUs = 0;
+  bool _driving = false;
 };
 
 class FreeInkLgfxEpd : public lgfx::LGFX_Device {
@@ -98,6 +168,12 @@ class FreeInkLgfxEpd : public lgfx::LGFX_Device {
     _panel.config(pc);
 
     setPanel(&_panel);
+  }
+
+  void powerDown() {
+    waitDisplay();
+    sleep();
+    _bus.railsOffNow();
   }
 
  private:
@@ -222,11 +298,17 @@ lgfx::epd_mode::epd_mode_t g_lastBaseEpdMode = lgfx::epd_mode::epd_fast;
 
 bool lastPushUsedCleanBank() { return g_lastBaseEpdMode == lgfx::epd_mode::epd_text; }
 
-void pushCanvas(lgfx::epd_mode::epd_mode_t epdMode) {
+// Copies the canvas into the panel's own buffer and queues the refresh. The
+// canvas is free again on return; the waveform runs on in Panel_EPD's task.
+void startCanvas(lgfx::epd_mode::epd_mode_t epdMode) {
   if (!g_canvas) return;
   g_dev.waitDisplay();
   g_dev.setEpdMode(epdMode);
-  g_canvas->pushSprite(0, 0);  // commits to the panel; Panel_EPD runs the refresh
+  g_canvas->pushSprite(0, 0);
+}
+
+void pushCanvas(lgfx::epd_mode::epd_mode_t epdMode) {
+  startCanvas(epdMode);
   g_dev.waitDisplay();
 }
 
@@ -299,6 +381,10 @@ void LgfxEpdDriver::begin(EpdBus& bus) {
 }
 
 void LgfxEpdDriver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) {
+  if (displayStart(bus, fb, prev, mode, turnOff)) displayFinish(bus, fb);
+}
+
+bool LgfxEpdDriver::displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) {
   (void)bus;
   (void)prev;
 #if FREEINK_DRIVER_LGFX_EPD
@@ -306,13 +392,23 @@ void LgfxEpdDriver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev,
   const auto epdMode = epdModeFor(mode);
   if (epdMode == lgfx::epd_mode::epd_text) normalizeForCleanBank();
   g_lastBaseEpdMode = epdMode;
-  pushCanvas(g_lastBaseEpdMode);
-  if (turnOff) g_dev.sleep();
+  startCanvas(g_lastBaseEpdMode);
 #else
   (void)fb;
   (void)mode;
-  (void)turnOff;
 #endif
+  _turnOffAtFinish = turnOff;
+  return true;
+}
+
+void LgfxEpdDriver::displayFinish(EpdBus& bus, const uint8_t* fb) {
+  (void)bus;
+  (void)fb;
+#if FREEINK_DRIVER_LGFX_EPD
+  g_dev.waitDisplay();
+  if (_turnOffAtFinish) g_dev.powerDown();
+#endif
+  _turnOffAtFinish = false;
 }
 
 void LgfxEpdDriver::copyGrayscaleLsb(EpdBus& bus, const uint8_t* lsb) {
@@ -363,7 +459,7 @@ void LgfxEpdDriver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, co
   // while display() maps HALF/FULL to epd_text, so a page refreshed with either
   // of those flashed when its AA pass ran.
   pushCanvas(g_lastBaseEpdMode);
-  if (turnOff) g_dev.sleep();
+  if (turnOff) g_dev.powerDown();
 #else
   (void)fb;
   (void)turnOff;
@@ -383,7 +479,7 @@ void LgfxEpdDriver::cleanupGrayscaleBuffers(EpdBus& bus, const uint8_t* bw) {
 void LgfxEpdDriver::deepSleep(EpdBus& bus) {
   (void)bus;
 #if FREEINK_DRIVER_LGFX_EPD
-  g_dev.sleep();
+  g_dev.powerDown();
 #endif
 }
 

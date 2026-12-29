@@ -135,6 +135,21 @@ void epdPowerOff() {
   digitalWrite(EP_STV, LOW);
 }
 
+// Between refreshes the TPS65185 stays up and only the panel's outputs go off:
+// OE low floats the source driver and MODE low blanks the gates. That replaces
+// the PMIC's whole power-up handshake on the next refresh with two pin writes.
+void epdIdle() {
+  BoardT5S3::writePca9535Pin(PCA9535_IO10_EP_OE, false);
+  BoardT5S3::writePca9535Pin(PCA9535_IO11_EP_MODE, false);
+}
+
+bool epdResume() {
+  bool good = false;
+  // A PMIC that dropped its rails during the hold needs the full sequence.
+  if (!BoardT5S3::readPca9535Pin(PCA9535_IO16_TPS_PWR_GOOD, &good) || !good) return false;
+  return BoardT5S3::writePca9535Pin(PCA9535_IO10_EP_OE, true) && BoardT5S3::writePca9535Pin(PCA9535_IO11_EP_MODE, true);
+}
+
 bool epdPowerOn() {
   digitalWrite(EP_STV, HIGH);
 
@@ -199,7 +214,7 @@ const LgfxEpdConfig& lilygoT5S3LgfxConfig() {
       16000000,
       8,
       0,
-      {&prepareEpdPower, &epdPowerOn, &epdPowerOff},
+      {&prepareEpdPower, &epdPowerOn, &epdPowerOff, &epdIdle, &epdResume, 1500},
       nullptr,
       0,
       nullptr,
