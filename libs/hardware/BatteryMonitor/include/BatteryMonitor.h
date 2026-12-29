@@ -125,7 +125,9 @@ public:
 
     // Cuts the battery off from the system through the charger IC's BATFET
     // (ship mode) — a full power-off the MCU cannot undo; what turns the device
-    // back on is up to the charger. SGM41562 only (REG06 bit 5). Returns false
+    // back on is up to the charger. SGM41562 (REG06 bit 5) and BQ25896 (REG09
+    // bit 5; its QON button or a USB cable turns the device back on). External
+    // power keeps the system running regardless, so check for it first. Returns false
     // when the board has no such charger or the I2C write failed.
     static bool enterShipMode();
 

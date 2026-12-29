@@ -306,6 +306,32 @@ bool InputManager::prepareForDeepSleep() {
     return ok;
   }
 #endif
+#if FREEINK_DEVICE_LILYGO && FREEINK_TOUCH_GT911
+  if (const auto& t = BoardConfig::ACTIVE.touch;
+      t.controller == BoardConfig::TouchController::Gt911 && gt911Addr != 0) {
+    // INT has to be low when the sleep command (0x05 to 0x8040) arrives. Reset
+    // is then held low through deep sleep, as the vendor firmware does;
+    // beginGt911() releases it.
+    if (t.irq >= 0) {
+      pinMode(t.irq, OUTPUT);
+      digitalWrite(t.irq, LOW);
+    }
+    Wire.beginTransmission(gt911Addr);
+    Wire.write(static_cast<uint8_t>(0x80));
+    Wire.write(static_cast<uint8_t>(0x40));
+    Wire.write(static_cast<uint8_t>(0x05));
+    const bool ok = Wire.endTransmission() == 0;
+    if (t.reset >= 0) {
+      const auto reset = static_cast<gpio_num_t>(t.reset);
+      pinMode(t.reset, OUTPUT);
+      digitalWrite(t.reset, LOW);
+      gpio_hold_en(reset);
+    }
+    gt911Addr = 0;
+    touchDataEnabled = false;
+    return ok;
+  }
+#endif
   return true;
 }
 
@@ -2521,6 +2547,11 @@ void InputManager::beginGt911() {
     Wire.begin(t.sda, t.scl, 400000);
     Wire.setTimeOut(10);
   }
+
+#if FREEINK_DEVICE_LILYGO
+  // prepareForDeepSleep() holds reset low, and the hold survives the wake.
+  if (t.reset >= 0) gpio_hold_dis(static_cast<gpio_num_t>(t.reset));
+#endif
 
   auto resetWithIntLevel = [&](const uint8_t level) {
     if (t.reset < 0 || t.irq < 0) return;

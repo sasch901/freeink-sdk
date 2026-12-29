@@ -32,3 +32,8 @@ c++ -std=c++17 -Wall -Wextra -Werror \
 c++ -std=c++17 -Wall -Wextra -Werror -I../../include \
   test_estimate.cpp -o "$BUILD_DIR/test_estimate"
 "$BUILD_DIR/test_estimate"
+c++ -std=c++17 -Wall -Wextra -Werror \
+  -DFREEINK_DEVICE_LILYGO=1 \
+  -Istubs -I../../include -I../../../BoardConfig/include -I../../../XteinkDetect/test/host/stubs \
+  test_bq25896_ship.cpp -o "$BUILD_DIR/test_bq25896_ship"
+"$BUILD_DIR/test_bq25896_ship"
