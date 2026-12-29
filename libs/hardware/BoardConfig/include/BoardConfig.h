@@ -1388,7 +1388,14 @@ constexpr BoardProfile LILYGO_T5S3 = {
     2.0f,
     PIN_UNASSIGNED,
     LILYGO_T5_PRO_GT911,  // GT911 touch (SDA39 SCL40 INT3 RST9, 0x5D, portrait sensor -> landscape panel)
-    {11, 5000, 8, true},  // backlight: BL_EN GPIO11, PWM 5 kHz / 8-bit, active-high
+    // Backlight: BL_EN GPIO11 gates the EN pin of a PT4103B23F boost converter.
+    // Its datasheet asks for PWM at 1 kHz or less because EN low restarts the
+    // soft start, which takes about 180 us. The former 5 kHz gave a 200 us
+    // period, so the boost never finished starting and the light could stay dark.
+    // At 500 Hz (2 ms period) 180 us is 9% duty; the 100 permille floors keep
+    // every non-zero brightness above it (the vendor firmware's dimmest is 20%
+    // at 1 kHz, the same 200 us). Lower the floors only after a look at a unit.
+    {11, 500, 10, true, PIN_UNASSIGNED, false, 100, 100},
     NO_AUDIO,
     NO_LEDS,
     NO_FLIP,

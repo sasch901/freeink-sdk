@@ -59,7 +59,10 @@ reference port at **`lib/Board_T5S3/FreeInkLgfxConfig.cpp`**.
 - **Touch** — GT911, handled by `InputManager` (polled, reset/address dance). The
   profile uses `BoardConfig::LILYGO_T5_PRO_GT911`.
 - **Backlight** — PWM `FrontlightConfig` on BL_EN (GPIO11), driven by
-  `FrontlightManager`; `CAP_FRONTLIGHT` is on for this device.
+  `FrontlightManager`; `CAP_FRONTLIGHT` is on for this device. BL_EN is the EN pin
+  of a PT4103B23F boost converter, whose datasheet limits the PWM to 1 kHz because
+  every EN low restarts a soft start of about 180 us. The profile runs 500 Hz with a
+  10% floor, so the dimmest step still outlasts the soft start.
 - **Battery** — `BatteryMonitor`'s I²C fuel-gauge backend
   (`FREEINK_BATTERY_I2C_GAUGE`) reads SoC/voltage from the BQ27220 and charge
   status from the BQ25896, with addresses/pins from `BoardProfile.batteryGauge`. It

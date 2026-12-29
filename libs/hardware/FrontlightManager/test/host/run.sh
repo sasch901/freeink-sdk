@@ -7,3 +7,7 @@ c++ -std=c++17 -Wall -Wextra -Werror -DFREEINK_DEVICE_PICCO=1 \
   -Istubs -I../../include -I../../../BoardConfig/include \
   test_picco.cpp ../../src/FrontlightManager.cpp -o "$BUILD_DIR/test_picco"
 "$BUILD_DIR/test_picco"
+c++ -std=c++17 -Wall -Wextra -Werror -DFREEINK_DEVICE_LILYGO=1 \
+  -Istubs -I../../include -I../../../BoardConfig/include \
+  test_t5s3.cpp ../../src/FrontlightManager.cpp -o "$BUILD_DIR/test_t5s3"
+"$BUILD_DIR/test_t5s3"
