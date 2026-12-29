@@ -9,6 +9,9 @@
 #include <I2cBusLock.h>
 #include <M5Pm1.h>
 #include <Wire.h>
+#if FREEINK_DEVICE_LILYGO && defined(ESP_PLATFORM)
+#include <driver/rtc_io.h>
+#endif
 #include <driver/gpio.h>  // gpio_hold_en/dis in prepareForDeepSleep()/begin()
 
 #include "FrontlightManager.h"
@@ -189,6 +192,11 @@ void detachChannel(int8_t gpio, uint8_t /*ch*/) { ledcDetachPin(gpio); }
 void releasePinHold(int8_t gpio) {
   if (gpio == BoardConfig::PIN_UNASSIGNED) return;
   gpio_hold_dis(static_cast<gpio_num_t>(gpio));
+#if FREEINK_DEVICE_LILYGO && defined(ESP_PLATFORM)
+  // GPIO11 is an RTC pad. If deep sleep left it on the RTC mux, LEDC's matrix
+  // routing never reaches it; hand it back to the digital GPIO first.
+  if (rtc_gpio_is_valid_gpio(static_cast<gpio_num_t>(gpio))) rtc_gpio_deinit(static_cast<gpio_num_t>(gpio));
+#endif
 }
 
 // Hand the pad from LEDC back to plain GPIO, drive the LED's INACTIVE level and
