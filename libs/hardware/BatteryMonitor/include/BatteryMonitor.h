@@ -78,6 +78,13 @@ public:
     // Read the battery voltage in millivolts (accounts for divider)
     uint16_t readMillivolts() const;
 
+    // True when this boot had to reset the BQ27220 to load its profile. The
+    // percent starts from a fresh estimate then.
+    static bool gaugeWasReset();
+
+    // Current into (+) or out of (-) the battery in mA. BQ27220 boards only.
+    bool readMilliamps(int16_t& out) const;
+
     // Read the battery voltage in volts (accounts for divider)
     double readVolts() const;
 

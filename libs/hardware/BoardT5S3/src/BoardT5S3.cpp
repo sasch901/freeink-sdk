@@ -112,6 +112,30 @@ void disableGpsLora() {
   setPca9535PinMode(PCA9535_IO00_LORA_GPS_EN, OUTPUT);
 }
 
+bool prepareForDeepSleep() {
+  disableGpsLora();
+  // PWRUP before WAKEUP, as the TPS65185 powers down in that order.
+  constexpr uint8_t kOff[] = {PCA9535_IO10_EP_OE, PCA9535_IO11_EP_MODE, PCA9535_IO13_TPS_PWRUP,
+                              PCA9535_IO14_VCOM_CTRL, PCA9535_IO15_TPS_WAKEUP};
+  uint8_t mask = 0;
+  for (const uint8_t pin : kOff) mask |= static_cast<uint8_t>(1U << (pin - 8));
+  for (int attempt = 0; attempt < 5; ++attempt) {
+    if (attempt > 0) delay(5);
+    for (const uint8_t pin : kOff) {
+      writePca9535Pin(pin, false);
+      setPca9535PinMode(pin, OUTPUT);
+    }
+    uint8_t output[2] = {0xFF, 0xFF};
+    uint8_t config[2] = {0xFF, 0xFF};
+    if (!i2cReadReg(T5S3_PCA9535_ADDR, PCA_REG_OUTPUT0, output, 2)) continue;
+    if (!i2cReadReg(T5S3_PCA9535_ADDR, PCA_REG_CONFIG0, config, 2)) continue;
+    const uint8_t radio = 1U << PCA9535_IO00_LORA_GPS_EN;
+    if (((output[1] | config[1]) & mask) == 0 && ((output[0] | config[0]) & radio) == 0) return true;
+    disableGpsLora();
+  }
+  return false;
+}
+
 void begin() {
   beginI2C();
   pinMode(T5S3_BOOT_BTN, INPUT_PULLUP);

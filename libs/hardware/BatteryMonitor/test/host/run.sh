@@ -37,3 +37,8 @@ c++ -std=c++17 -Wall -Wextra -Werror \
   -Istubs -I../../include -I../../../BoardConfig/include -I../../../XteinkDetect/test/host/stubs \
   test_bq25896_ship.cpp -o "$BUILD_DIR/test_bq25896_ship"
 "$BUILD_DIR/test_bq25896_ship"
+c++ -std=c++17 -Wall -Wextra -Werror \
+  -DFREEINK_DEVICE_LILYGO=1 \
+  -Istubs -I../../include -I../../../BoardConfig/include -I../../../XteinkDetect/test/host/stubs \
+  test_bq27220_t5.cpp -o "$BUILD_DIR/test_bq27220_t5"
+"$BUILD_DIR/test_bq27220_t5"

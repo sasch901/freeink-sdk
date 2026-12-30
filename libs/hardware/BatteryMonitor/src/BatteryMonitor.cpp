@@ -499,7 +499,7 @@ constexpr uint8_t BQ27220_OPSTATUS_SEC_SHIFT = 1;
 constexpr uint8_t BQ27220_SEC_SEALED = 0b11;
 constexpr uint8_t BQ27220_SEC_UNSEALED = 0b10;
 constexpr uint8_t BQ27220_SEC_FULL = 0b01;
-constexpr uint16_t BQ27220_OPSTATUS_INITCOMP = 1u << 7;
+constexpr uint16_t BQ27220_OPSTATUS_INITCOMP = 1u << 5;
 constexpr uint16_t BQ27220_OPSTATUS_CFGUPDATE = 1u << 10;
 // ControlStatus (read directly from CommandControl) BATT_ID is bits [2:0].
 constexpr uint16_t BQ27220_CTRLSTATUS_BATT_ID_MASK = 0x0007;
@@ -765,6 +765,9 @@ bool bq27220ReadReg16Retry(uint8_t addr, uint8_t reg, uint16_t& out, uint8_t att
   return false;
 }
 
+// This boot reset the gauge, which makes it estimate the charge anew.
+std::atomic<bool> bq27220WasReset{false};
+
 // Checks whether the gauge's resident data memory already matches
 // BQ27220_DATA_MEMORY and, only if it does not, unseals/resets/rewrites it.
 // Safe to call every boot: a gauge that already matches just gets a quick
@@ -826,8 +829,10 @@ bool bq27220EnsureProfile(uint8_t addr) {
   }
   if ((ctrlStatus & BQ27220_CTRLSTATUS_BATT_ID_MASK) != 0) needsProvisioning = true;
 
-  if (!needsProvisioning && !bq27220ApplyOrVerifyDataMemory(addr, /*write=*/false)) {
-    needsProvisioning = true;
+  // A mismatch has to repeat: one bad read must not cost the gauge its charge count.
+  if (!needsProvisioning) {
+    needsProvisioning =
+        !bq27220RetryStage([](uint8_t a) { return bq27220ApplyOrVerifyDataMemory(a, /*write=*/false); }, addr);
   }
 
 #if defined(ENABLE_SERIAL_LOG)
@@ -836,15 +841,9 @@ bool bq27220EnsureProfile(uint8_t addr) {
 #endif
 
   if (needsProvisioning) {
-    // Best-effort, not a gate: the vendor's own reference init() (LilyGo's
-    // lib/BQ27220, BQ27220::init()) calls reset() here and only logs on
-    // failure -- it does NOT bail out, and proceeds to fullAccess() and the
-    // data-memory write regardless. On this board reset()'s OperationStatus
-    // never shows the expected INITCOMP transition within its timeout (opStatus
-    // reads back identical for the full 4s), matching the vendor's own comment
-    // doubting whether even the following fullAccess() call is necessary. What
-    // actually provisions the gauge is fullAccess() + the data-memory write
-    // below, not this step completing.
+    bq27220WasReset.store(true);
+    // Best-effort, as in the vendor's init(): what provisions the gauge is the
+    // full access and the data-memory write below.
     if (!bq27220Reset(addr)) {
       BQ27220_TRACE_FAIL("reset (continuing anyway, as the vendor's own init() does)");
     }
@@ -1373,6 +1372,28 @@ BatteryMonitor::Status BatteryMonitor::readStatus() const {
 #endif
   }
   return status;
+}
+
+bool BatteryMonitor::gaugeWasReset() {
+#if FREEINK_BATTERY_I2C_GAUGE
+  return bq27220WasReset.load();
+#else
+  return false;
+#endif
+}
+
+bool BatteryMonitor::readMilliamps(int16_t& out) const {
+#if FREEINK_BATTERY_I2C_GAUGE
+  const auto& g = BoardConfig::ACTIVE.batteryGauge;
+  uint16_t raw = 0;
+  if (!hasGaugeBackend() || g.gaugeType != BoardConfig::GaugeType::Bq27220) return false;
+  if (!readReg16(g.gaugeAddr, BQ27220_CURRENT, raw)) return false;
+  out = static_cast<int16_t>(raw);
+  return true;
+#else
+  (void)out;
+  return false;
+#endif
 }
 
 uint16_t BatteryMonitor::readMillivolts() const {

@@ -22,6 +22,9 @@ void begin();
 void beginI2C();
 void prepareSdBus();
 void disableGpsLora();
+// Switches the panel supply and the radios off and reads the result back. The
+// PCA9535 keeps its outputs through deep sleep, so a rail left on stays on.
+bool prepareForDeepSleep();
 bool pca9535Present();
 bool readPca9535Pin(uint8_t pin, bool* high);
 bool writePca9535Pin(uint8_t pin, bool high);
